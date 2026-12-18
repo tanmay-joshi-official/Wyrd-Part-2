@@ -11,7 +11,7 @@ const state = {
 const pageMeta = {
   home: {
     title: "Home",
-    copy: "One place to see what needs attention across Projects, Clients, Finance, Hiring, and Sales.",
+    copy: "One place to see what needs attention today across Projects, Clients, Finance, Hiring, and Sales.",
   },
   client: {
     title: "Before the client call",
@@ -29,14 +29,6 @@ function normalize(value) {
   return String(value ?? "").toLowerCase();
 }
 
-function isWaitingOnClient(item) {
-  return normalize(item.waitingOn) === "client" || normalize(item.status).includes("review");
-}
-
-function isWaitingOnUs(item) {
-  return normalize(item.waitingOn) === "us" || normalize(item.status).includes("in progress") || normalize(item.status).includes("to do");
-}
-
 function formatDate(value) {
   if (!value) return "No date";
   const d = new Date(value);
@@ -44,21 +36,35 @@ function formatDate(value) {
   return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short" }).format(d);
 }
 
-function getCounts() {
-  const projects = data.projects;
-  const finance = data.finance;
-  const hiring = data.hiring;
-  const sales = data.sales;
+function formatLongDate(value) {
+  if (!value) return "No date";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(d);
+}
 
-  return {
-    projects: projects.length,
-    clients: data.clients.length,
-    finance: finance.filter((x) => normalize(x.status) !== "paid").length,
-    hiring: hiring.length,
-    sales: sales.length,
-    clientWait: projects.filter(isWaitingOnClient).length + finance.filter(isWaitingOnClient).length + sales.filter(isWaitingOnClient).length,
-    usWait: projects.filter(isWaitingOnUs).length + finance.filter(isWaitingOnUs).length + hiring.filter(isWaitingOnUs).length + sales.filter(isWaitingOnUs).length,
-  };
+function isWaitingOnClient(item) {
+  const waiting = normalize(item.waitingOn);
+  const status = normalize(item.status);
+  return waiting === "client" || status.includes("review") || status.includes("approval") || status.includes("feedback");
+}
+
+function isWaitingOnUs(item) {
+  const waiting = normalize(item.waitingOn);
+  const status = normalize(item.status);
+  return waiting === "us" || status.includes("in progress") || status.includes("to do") || status.includes("discovery");
+}
+
+function isBlocked(item) {
+  return normalize(item.status).includes("blocked");
+}
+
+function isDone(item) {
+  return normalize(item.status) === "paid" || normalize(item.status).includes("done");
 }
 
 function getCurrentClient() {
@@ -67,6 +73,49 @@ function getCurrentClient() {
 
 function limitedViewEnabled() {
   return state.access === "limited";
+}
+
+function countAttention(items) {
+  return items.filter((item) => isWaitingOnClient(item) || isWaitingOnUs(item) || isBlocked(item)).length;
+}
+
+function getCounts() {
+  const clientWait = [
+    ...data.projects.filter(isWaitingOnClient),
+    ...data.finance.filter(isWaitingOnClient),
+    ...data.sales.filter(isWaitingOnClient),
+  ].length;
+
+  const usWait = [
+    ...data.projects.filter(isWaitingOnUs),
+    ...data.finance.filter(isWaitingOnUs),
+    ...data.hiring.filter(isWaitingOnUs),
+    ...data.sales.filter(isWaitingOnUs),
+  ].length;
+
+  return {
+    projects: data.projects.length,
+    clients: data.clients.length,
+    finance: data.finance.filter((x) => !isDone(x)).length,
+    hiring: data.hiring.length,
+    sales: data.sales.length,
+    clientWait,
+    usWait,
+  };
+}
+
+function getHealthTone(health) {
+  const value = normalize(health);
+  if (value.includes("risk")) return "bad";
+  if (value.includes("watch")) return "warn";
+  return "good";
+}
+
+function getStatusTone(item) {
+  if (isBlocked(item)) return "bad";
+  if (isWaitingOnClient(item)) return "warn";
+  if (isWaitingOnUs(item)) return "good";
+  return "good";
 }
 
 function renderShell() {
@@ -120,8 +169,18 @@ function renderShell() {
             <p class="section-label">Quick counts</p>
             <div class="nav-stack">
               <div class="nav-btn is-active" style="cursor: default">
-                <span class="nav-btn-top"><span class="nav-btn-title">Needs attention</span><span class="nav-btn-badge">${counts.clientWait + counts.usWait}</span></span>
+                <span class="nav-btn-top">
+                  <span class="nav-btn-title">Needs attention</span>
+                  <span class="nav-btn-badge">${counts.clientWait + counts.usWait}</span>
+                </span>
                 <span class="nav-btn-sub">Waiting on client or waiting on us</span>
+              </div>
+              <div class="nav-btn" style="cursor: default">
+                <span class="nav-btn-top">
+                  <span class="nav-btn-title">Open finance</span>
+                  <span class="nav-btn-badge">${counts.finance}</span>
+                </span>
+                <span class="nav-btn-sub">Invoices not fully settled</span>
               </div>
             </div>
           </div>
@@ -190,13 +249,19 @@ function bindShellEvents() {
 
 function renderHome() {
   const counts = getCounts();
+  const clientAttention = data.clients
+    .map((client) => ({
+      ...client,
+      totalAttention: countAttention(data.projects.filter((p) => p.clientId === client.id)) + countAttention(data.finance.filter((f) => f.clientId === client.id)),
+    }))
+    .sort((a, b) => b.totalAttention - a.totalAttention);
 
   const rows = [
     ["Projects", counts.projects, "What is late or blocked", counts.usWait + counts.clientWait],
     ["Clients", counts.clients, "Clients with active work", data.clients.filter((c) => c.openIssues > 0).length],
-    ["Finance", data.finance.length, "Open invoices", counts.finance],
-    ["Hiring", counts.hiring.length, "Open roles", data.hiring.length],
-    ["Sales", counts.sales.length, "Active leads", data.sales.length],
+    ["Finance", counts.finance, "Open invoices", counts.finance],
+    ["Hiring", counts.hiring, "Open roles", counts.hiring],
+    ["Sales", counts.sales, "Active leads", counts.sales],
   ];
 
   const visibleRows = limitedViewEnabled()
@@ -210,14 +275,14 @@ function renderHome() {
         <h1>What needs attention today</h1>
         <p>${pageMeta.home.copy}</p>
       </div>
-      <div class="pill warn">${counts.clientWait + counts.usWait} items waiting</div>
+      <div class="pill ${counts.clientWait + counts.usWait > 0 ? "warn" : "good"}">${counts.clientWait + counts.usWait} items waiting</div>
     </section>
 
     <section class="card-grid">
       <article class="card stat-card">
         <p class="stat-label">Waiting on client</p>
         <div class="stat-value">${counts.clientWait}</div>
-        <p class="stat-note">Things blocked by feedback, approval, or assets.</p>
+        <p class="stat-note">Feedback, approvals, assets, or payment confirmations.</p>
       </article>
       <article class="card stat-card">
         <p class="stat-label">Waiting on us</p>
@@ -225,14 +290,14 @@ function renderHome() {
         <p class="stat-note">Active work the team still needs to move.</p>
       </article>
       <article class="card stat-card">
-        <p class="stat-label">Finance open</p>
+        <p class="stat-label">Open finance</p>
         <div class="stat-value">${counts.finance}</div>
         <p class="stat-note">Invoices or payments not settled yet.</p>
       </article>
       <article class="card stat-card">
-        <p class="stat-label">Projects</p>
-        <div class="stat-value">${counts.projects}</div>
-        <p class="stat-note">Live deliverables across clients.</p>
+        <p class="stat-label">Active clients</p>
+        <div class="stat-value">${counts.clients}</div>
+        <p class="stat-note">Accounts with current work in motion.</p>
       </article>
     </section>
 
@@ -242,7 +307,7 @@ function renderHome() {
           <h2 class="section-title">Across the workspace</h2>
           <p class="section-copy">A quick scan of the modules this workspace tracks.</p>
         </div>
-        <span class="pill">${limitedViewEnabled() ? "Limited access" : "Full access"}</span>
+        <span class="pill ${limitedViewEnabled() ? "warn" : "good"}">${limitedViewEnabled() ? "Limited access" : "Full access"}</span>
       </div>
 
       <div class="list">
@@ -273,6 +338,42 @@ function renderHome() {
           .join("")}
       </div>
     </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Client heat</h2>
+          <p class="section-copy">Clients ordered by how much is waiting right now.</p>
+        </div>
+      </div>
+      <div class="list">
+        ${clientAttention
+          .map(
+            (client) => `
+              <div class="row">
+                <div>
+                  <strong>${client.name}</strong>
+                  <small>${client.contact}</small>
+                </div>
+                <div>
+                  <strong>${client.openIssues}</strong>
+                  <small>Open issues</small>
+                </div>
+                <div>
+                  <strong>${client.health}</strong>
+                  <small>Health</small>
+                </div>
+                <div class="col-hide">
+                  <strong>${formatDate(client.nextCall)}</strong>
+                  <small>Next call</small>
+                </div>
+                <span class="pill ${getHealthTone(client.health)}">${client.waitingOn}</span>
+              </div>
+            `,
+          )
+          .join("")}
+      </div>
+    </section>
   `;
 }
 
@@ -280,9 +381,8 @@ function renderClientCall() {
   const client = getCurrentClient();
   const projects = data.projects.filter((p) => p.clientId === client.id);
   const finance = data.finance.filter((f) => f.clientId === client.id);
-
-  const latestProject = projects[0];
-  const latestInvoice = finance[0];
+  const latestProject = projects[0] || null;
+  const latestInvoice = finance[0] || null;
 
   return `
     <section class="hero">
@@ -298,12 +398,12 @@ function renderClientCall() {
       <article class="card stat-card">
         <p class="stat-label">Last message</p>
         <div style="font-size: 15px; font-weight: 600; line-height: 1.5">${client.lastMessage}</div>
-        <p class="stat-note">Sent ${formatDate(client.lastMessageAt)}</p>
+        <p class="stat-note">Sent ${formatLongDate(client.lastMessageAt)}</p>
       </article>
 
       <article class="card stat-card">
         <p class="stat-label">Next call</p>
-        <div class="stat-value" style="font-size: 24px">${formatDate(client.nextCall)}</div>
+        <div class="stat-value" style="font-size: 24px">${formatLongDate(client.nextCall)}</div>
         <p class="stat-note">${client.contact}</p>
       </article>
 
@@ -323,6 +423,30 @@ function renderClientCall() {
     <section class="section">
       <div class="section-head">
         <div>
+          <h2 class="section-title">Latest context</h2>
+          <p class="section-copy">The last client message is visible up top, without scrolling.</p>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <strong>${client.lastMessage}</strong>
+          <small>Latest message</small>
+        </div>
+        <div>
+          <strong>${formatLongDate(client.lastMessageAt)}</strong>
+          <small>Received</small>
+        </div>
+        <div>
+          <strong>${client.waitingOn}</strong>
+          <small>Waiting on</small>
+        </div>
+        <span class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${client.health}</span>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div>
           <h2 class="section-title">Project snapshot</h2>
           <p class="section-copy">The latest live project is visible at the top without scrolling.</p>
         </div>
@@ -331,7 +455,7 @@ function renderClientCall() {
       <div class="list">
         ${projects
           .map(
-            (project) => `
+            (project, index) => `
               <div class="row">
                 <div>
                   <strong>${project.name}</strong>
@@ -346,10 +470,10 @@ function renderClientCall() {
                   <small>Priority</small>
                 </div>
                 <div class="col-hide">
-                  <strong>${formatDate(project.due)}</strong>
+                  <strong>${formatLongDate(project.due)}</strong>
                   <small>Due</small>
                 </div>
-                <span class="pill ${project.waitingOn === "client" ? "warn" : "good"}">Waiting on ${project.waitingOn}</span>
+                <span class="pill ${getStatusTone(project)}">${index === 0 ? "Top priority" : "Work item"}</span>
               </div>
             `,
           )
@@ -384,7 +508,7 @@ function renderClientCall() {
                     <small>Status</small>
                   </div>
                   <div class="col-hide">
-                    <strong>${formatDate(invoice.due)}</strong>
+                    <strong>${formatLongDate(invoice.due)}</strong>
                     <small>Due</small>
                   </div>
                   <span class="pill ${invoice.status === "Paid" ? "good" : "warn"}">${invoice.status}</span>
@@ -395,6 +519,19 @@ function renderClientCall() {
         </div>
       </section>
     `}
+    
+    <section class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Next step</h2>
+          <p class="section-copy">The simplest next move before the call.</p>
+        </div>
+      </div>
+      <div class="empty-state">
+        <strong>${latestProject ? latestProject.name : "No active project"}</strong>
+        <div style="margin-top: 8px">${latestInvoice ? `Check ${latestInvoice.title} and confirm payment status.` : "Confirm the latest blockers and prep the call notes."}</div>
+      </div>
+    </section>
   `;
 }
 
@@ -454,13 +591,9 @@ function renderPage() {
   const root = document.getElementById("pageRoot");
   if (!root) return;
 
-  if (state.page === "home") {
-    root.innerHTML = renderHome();
-  } else if (state.page === "client") {
-    root.innerHTML = renderClientCall();
-  } else {
-    root.innerHTML = renderDesignSystem();
-  }
+  if (state.page === "home") root.innerHTML = renderHome();
+  else if (state.page === "client") root.innerHTML = renderClientCall();
+  else root.innerHTML = renderDesignSystem();
 }
 
 function applyTheme() {
