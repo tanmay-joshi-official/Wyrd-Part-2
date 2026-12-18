@@ -202,26 +202,35 @@ function renderShell() {
     </div>
   `;
 
+  document.body.style.overflow = state.drawerOpen ? "hidden" : "";
   bindShellEvents();
 }
 
 function bindShellEvents() {
-  document.getElementById("menuBtn").addEventListener("click", () => {
+  const menuBtn = document.getElementById("menuBtn");
+  const backdrop = document.getElementById("drawerBackdrop");
+  const closeDrawerBtn = document.getElementById("closeDrawerBtn");
+  const themeBtn = document.getElementById("themeBtn");
+
+  menuBtn.addEventListener("click", () => {
     state.drawerOpen = true;
+    document.body.style.overflow = "hidden";
     renderShell();
   });
 
-  document.getElementById("drawerBackdrop").addEventListener("click", () => {
+  backdrop.addEventListener("click", () => {
     state.drawerOpen = false;
+    document.body.style.overflow = "";
     renderShell();
   });
 
-  document.getElementById("closeDrawerBtn").addEventListener("click", () => {
+  closeDrawerBtn.addEventListener("click", () => {
     state.drawerOpen = false;
+    document.body.style.overflow = "";
     renderShell();
   });
 
-  document.getElementById("themeBtn").addEventListener("click", () => {
+  themeBtn.addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
     localStorage.setItem("wyrd-theme", state.theme);
     document.documentElement.dataset.theme = state.theme;
@@ -233,6 +242,7 @@ function bindShellEvents() {
     btn.addEventListener("click", () => {
       state.page = btn.dataset.page;
       state.drawerOpen = false;
+      document.body.style.overflow = "";
       renderShell();
       renderPage();
     });
@@ -252,7 +262,9 @@ function renderHome() {
   const clientAttention = data.clients
     .map((client) => ({
       ...client,
-      totalAttention: countAttention(data.projects.filter((p) => p.clientId === client.id)) + countAttention(data.finance.filter((f) => f.clientId === client.id)),
+      totalAttention:
+        countAttention(data.projects.filter((p) => p.clientId === client.id)) +
+        countAttention(data.finance.filter((f) => f.clientId === client.id)),
     }))
     .sort((a, b) => b.totalAttention - a.totalAttention);
 
@@ -519,7 +531,7 @@ function renderClientCall() {
         </div>
       </section>
     `}
-    
+
     <section class="section">
       <div class="section-head">
         <div>
@@ -529,7 +541,9 @@ function renderClientCall() {
       </div>
       <div class="empty-state">
         <strong>${latestProject ? latestProject.name : "No active project"}</strong>
-        <div style="margin-top: 8px">${latestInvoice ? `Check ${latestInvoice.title} and confirm payment status.` : "Confirm the latest blockers and prep the call notes."}</div>
+        <div style="margin-top: 8px">
+          ${latestInvoice ? `Check ${latestInvoice.title} and confirm payment status.` : "Confirm the latest blockers and prep the call notes."}
+        </div>
       </div>
     </section>
   `;
