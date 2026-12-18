@@ -112,6 +112,12 @@ function getStatusTone(item) {
   return "good";
 }
 
+function getWaitingTone(item) {
+  if (isWaitingOnClient(item)) return "wait-client";
+  if (isWaitingOnUs(item)) return "wait-us";
+  return getStatusTone(item);
+}
+
 function getWaitingLabel(item) {
   if (isWaitingOnClient(item)) return "Waiting on client";
   if (isWaitingOnUs(item)) return "Waiting on us";
@@ -259,6 +265,7 @@ function renderShell() {
 
   document.body.style.overflow = state.drawerOpen ? "hidden" : "";
   bindShellEvents();
+  updateDrawer(false);
 }
 
 function bindShellEvents() {
@@ -309,14 +316,19 @@ function bindShellEvents() {
   });
 }
 
-function updateDrawer() {
+function updateDrawer(moveFocus = true) {
   const shell = document.querySelector(".app-shell");
   const menuBtn = document.getElementById("menuBtn");
+  const sidebar = document.querySelector(".sidebar");
+  const isMobile = window.matchMedia("(max-width: 900px)").matches;
   state.drawerOpen = Boolean(state.drawerOpen);
   shell.classList.toggle("is-drawer-open", state.drawerOpen);
   menuBtn.setAttribute("aria-expanded", String(state.drawerOpen));
+  sidebar.toggleAttribute("inert", isMobile && !state.drawerOpen);
+  sidebar.setAttribute("aria-hidden", String(isMobile && !state.drawerOpen));
   document.getElementById("drawerBackdrop").setAttribute("aria-hidden", String(!state.drawerOpen));
   document.body.style.overflow = state.drawerOpen ? "hidden" : "";
+  if (!moveFocus || !isMobile) return;
   if (state.drawerOpen) {
     document.getElementById("closeDrawerBtn").focus();
   } else {
@@ -361,32 +373,32 @@ function renderHome() {
       <div class="pill ${totalWaiting > 0 ? "warn" : "good"}">${totalWaiting} items waiting</div>
     </section>
 
-    <section class="card-grid summary-grid">
-      <article class="card stat-card">
+    <section class="card-grid summary-grid home-summary">
+      <article class="card stat-card state-client-card">
         <p class="stat-label">Waiting on client</p>
         <div class="stat-value">${counts.clientWait}</div>
         <p class="stat-note">Open items that need a client response.</p>
       </article>
-      <article class="card stat-card">
+      <article class="card stat-card state-team-card">
         <p class="stat-label">Waiting on us</p>
         <div class="stat-value">${counts.usWait}</div>
         <p class="stat-note">Open items the team needs to move.</p>
       </article>
       ${limitedViewEnabled() ? "" : `
-        <article class="card stat-card">
+        <article class="card stat-card state-finance-card">
           <p class="stat-label">Open finance</p>
           <div class="stat-value">${counts.finance}</div>
           <p class="stat-note">Invoices not yet paid.</p>
         </article>
       `}
-      <article class="card stat-card">
+      <article class="card stat-card state-clients-card">
         <p class="stat-label">Active clients</p>
         <div class="stat-value">${counts.clients}</div>
         <p class="stat-note">Accounts with current work in motion.</p>
       </article>
     </section>
 
-    <section class="section">
+    <section class="section workspace-overview">
       <div class="section-head">
         <div>
           <h2 class="section-title">Across the workspace</h2>
@@ -399,7 +411,7 @@ function renderHome() {
         ${visibleRows
           .map(
             ([name, total, note, attention]) => `
-              <div class="row">
+              <div class="row module-row">
                 <div>
                   <strong>${name}</strong>
                   <small>${note}</small>
@@ -420,7 +432,7 @@ function renderHome() {
       </div>
     </section>
 
-    <section class="section">
+    <section class="section client-heat-section">
       <div class="section-head">
         <div>
           <h2 class="section-title">Client heat</h2>
@@ -431,7 +443,7 @@ function renderHome() {
         ${clientAttention
           .map(
             (client) => `
-              <div class="row">
+              <div class="row client-row">
                 <div>
                   <strong>${client.name}</strong>
                   <small>Client contact: ${client.contact}</small>
@@ -448,7 +460,7 @@ function renderHome() {
                   <strong>${formatDate(client.nextCall)}</strong>
                   <small>Next call</small>
                 </div>
-                <span class="pill ${client.totalAttention > 0 ? "warn" : "good"}">${client.totalAttention} waiting</span>
+                <span class="pill attention-pill ${client.totalAttention > 0 ? "" : "is-clear"}">${client.totalAttention} waiting</span>
               </div>
             `,
           )
@@ -457,7 +469,7 @@ function renderHome() {
     </section>
 
     ${limitedViewEnabled() ? "" : `
-      <section class="section">
+      <section class="section work-section">
         <div class="section-head">
           <div>
             <h2 class="section-title">Work in motion</h2>
@@ -475,7 +487,7 @@ function renderHome() {
               <div class="work-cell" data-label="Owner"><strong>${owner}</strong></div>
               <div class="work-cell" data-label="Status"><strong>${status}</strong></div>
               <div class="work-cell" data-label="${dueLabel || "Due date"}"><strong>${due}</strong></div>
-              <span class="pill ${getStatusTone(item)}">${getWaitingLabel(item)}</span>
+              <span class="pill ${getWaitingTone(item)}">${getWaitingLabel(item)}</span>
             </div>
           `).join("")}
         </div>
@@ -498,7 +510,7 @@ function renderClientCall() {
         <h1>${client.name}</h1>
         <p>${pageMeta.client.copy}</p>
       </div>
-      <div class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${client.waitingOn === "client" ? "Waiting on client" : "Waiting on us"}</div>
+      <div class="pill ${client.waitingOn === "client" ? "wait-client" : "wait-us"}">${client.waitingOn === "client" ? "Waiting on client" : "Waiting on us"}</div>
     </section>
 
     <article class="card message-card">
@@ -507,11 +519,10 @@ function renderClientCall() {
         <p class="client-message">${client.lastMessage}</p>
         <p class="stat-note">Received ${formatDateTime(client.lastMessageAt)} · ${client.contact}</p>
       </div>
-      <span class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${client.waitingOn === "client" ? "Waiting on client" : "Waiting on us"}</span>
     </article>
 
     <section class="card-grid summary-grid client-summary">
-      <article class="card stat-card">
+      <article class="card stat-card next-call-card">
         <p class="stat-label">Next call</p>
         <div class="stat-value">${formatDateTime(client.nextCall)}</div>
         <p class="stat-note">${client.contact}</p>
@@ -530,13 +541,13 @@ function renderClientCall() {
       </article>
     </section>
 
-    <section class="section">
+    <section class="section project-snapshot">
       <div class="section-head">
         <div>
           <h2 class="section-title">Project snapshot</h2>
           <p class="section-copy">Project owners, statuses, and due dates for this client.</p>
         </div>
-        <span class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${projects.length} projects</span>
+        <span class="pill">${projects.length} projects</span>
       </div>
       <div class="list">
         ${projects
@@ -559,7 +570,7 @@ function renderClientCall() {
                   <strong>${getProjectDueLabel(project.due)}</strong>
                   <small>Due</small>
                 </div>
-                <span class="pill ${getStatusTone(project)}">${getWaitingLabel(project)}</span>
+                <span class="pill ${getWaitingTone(project)}">${getWaitingLabel(project)}</span>
               </div>
             `,
           )
@@ -568,7 +579,7 @@ function renderClientCall() {
     </section>
 
     ${limitedViewEnabled() ? "" : `
-      <section class="section">
+      <section class="section finance-section">
         <div class="section-head">
           <div>
             <h2 class="section-title">Finance</h2>
@@ -601,7 +612,7 @@ function renderClientCall() {
                     <strong>${invoice.owner || "Unassigned"}</strong>
                     <small>Owner</small>
                   </div>
-                  <span class="pill ${getStatusTone(invoice)}">${getWaitingLabel(invoice)}</span>
+                  <span class="pill ${getWaitingTone(invoice)}">${getWaitingLabel(invoice)}</span>
                 </div>
               `,
             )
@@ -610,7 +621,7 @@ function renderClientCall() {
       </section>
     `}
 
-    <section class="section">
+    <section class="section next-step-section">
       <div class="section-head">
         <div>
           <h2 class="section-title">Next step</h2>
@@ -646,12 +657,12 @@ function renderDesignSystem() {
         </div>
       </div>
       <div class="token-grid">
-        <div class="token-card"><span class="token-swatch token-bg"></span><strong>Background</strong><small>#f3eee6</small></div>
+        <div class="token-card"><span class="token-swatch token-bg"></span><strong>Background</strong><small>#f4f6f3</small></div>
         <div class="token-card"><span class="token-swatch token-surface"></span><strong>Surface</strong><small>#ffffff</small></div>
-        <div class="token-card"><span class="token-swatch token-text"></span><strong>Text</strong><small>#1f1a15</small></div>
-        <div class="token-card"><span class="token-swatch token-accent"></span><strong>Accent</strong><small>#7b4d27</small></div>
-        <div class="token-card"><span class="token-swatch token-good"></span><strong>Success</strong><small>#567a50</small></div>
-        <div class="token-card"><span class="token-swatch token-warn"></span><strong>Warning</strong><small>#ad741b</small></div>
+        <div class="token-card"><span class="token-swatch token-text"></span><strong>Text</strong><small>#17251f</small></div>
+        <div class="token-card"><span class="token-swatch token-accent"></span><strong>Accent</strong><small>#286351</small></div>
+        <div class="token-card"><span class="token-swatch token-good"></span><strong>Success</strong><small>#28765c</small></div>
+        <div class="token-card"><span class="token-swatch token-warn"></span><strong>Warning</strong><small>#9e6418</small></div>
       </div>
     </section>
 
@@ -685,13 +696,14 @@ function renderDesignSystem() {
       <div class="component-samples">
         <button class="theme-btn" type="button">Action button</button>
         <span class="pill good">On track</span>
-        <span class="pill warn">Waiting on client</span>
+          <span class="pill wait-client">Waiting on client</span>
+          <span class="pill wait-us">Waiting on us</span>
         <span class="pill bad">At risk</span>
         <article class="card sample-card"><strong>Summary card</strong><small>Reusable surface with a subtle border.</small></article>
       </div>
       <div class="row design-row">
         <div><strong>Data row</strong><small>Label and supporting context</small></div>
-        <div><strong>Owner</strong><small>Tanmay</small></div>
+        <div><strong>Owner</strong><small>Team</small></div>
         <span class="pill">Component</span>
       </div>
     </section>
@@ -721,6 +733,10 @@ function init() {
       updateDrawer();
       document.getElementById("menuBtn").focus();
     }
+  });
+  window.addEventListener("resize", () => {
+    if (!window.matchMedia("(max-width: 900px)").matches) state.drawerOpen = false;
+    updateDrawer(false);
   });
 }
 
