@@ -15,7 +15,7 @@ const pageMeta = {
   },
   client: {
     title: "Before the client call",
-    copy: "Everything you need before speaking to the client, including the last message, blockers, finance, and next steps.",
+    copy: "Client context, current blockers, and clear next steps before the call.",
   },
   design: {
     title: "Design system",
@@ -36,27 +36,25 @@ function formatDate(value) {
   return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short" }).format(d);
 }
 
-function formatLongDate(value) {
+function formatDateTime(value) {
   if (!value) return "No date";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
   return new Intl.DateTimeFormat("en-IN", {
     day: "2-digit",
     month: "short",
     year: "numeric",
-  }).format(d);
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
 }
 
 function isWaitingOnClient(item) {
-  const waiting = normalize(item.waitingOn);
-  const status = normalize(item.status);
-  return waiting === "client" || status.includes("review") || status.includes("approval") || status.includes("feedback");
+  return !isDone(item) && normalize(item.waitingOn) === "client";
 }
 
 function isWaitingOnUs(item) {
-  const waiting = normalize(item.waitingOn);
-  const status = normalize(item.status);
-  return waiting === "us" || status.includes("in progress") || status.includes("to do") || status.includes("discovery");
+  return !isDone(item) && normalize(item.waitingOn) === "us";
 }
 
 function isBlocked(item) {
@@ -64,7 +62,8 @@ function isBlocked(item) {
 }
 
 function isDone(item) {
-  return normalize(item.status) === "paid" || normalize(item.status).includes("done");
+  const status = normalize(item.status || item.stage);
+  return status === "paid" || status === "done" || status === "completed" || status === "closed";
 }
 
 function getCurrentClient() {
@@ -76,39 +75,34 @@ function limitedViewEnabled() {
 }
 
 function countAttention(items) {
-  return items.filter((item) => isWaitingOnClient(item) || isWaitingOnUs(item) || isBlocked(item)).length;
+  return items.filter((item) => isWaitingOnClient(item) || isWaitingOnUs(item)).length;
 }
 
 function getCounts() {
-  const clientWait = [
-    ...data.projects.filter(isWaitingOnClient),
-    ...data.finance.filter(isWaitingOnClient),
-    ...data.sales.filter(isWaitingOnClient),
-  ].length;
-
-  const usWait = [
-    ...data.projects.filter(isWaitingOnUs),
-    ...data.finance.filter(isWaitingOnUs),
-    ...data.hiring.filter(isWaitingOnUs),
-    ...data.sales.filter(isWaitingOnUs),
-  ].length;
+  const visibleItems = limitedViewEnabled()
+    ? [...data.projects]
+    : [...data.projects, ...data.finance, ...data.hiring, ...data.sales];
+  const activeClients = data.clients.filter((client) =>
+    data.projects.some((project) => project.clientId === client.id && !isDone(project)),
+  );
+  const openFinance = data.finance.filter((item) => !isDone(item));
+  const openHiring = data.hiring.filter((item) => !isDone(item));
+  const openSales = data.sales.filter((item) => !isDone(item));
 
   return {
     projects: data.projects.length,
-    clients: data.clients.length,
-    finance: data.finance.filter((x) => !isDone(x)).length,
-    hiring: data.hiring.length,
-    sales: data.sales.length,
-    clientWait,
-    usWait,
+    clients: activeClients.length,
+    finance: openFinance.length,
+    hiring: openHiring.length,
+    sales: openSales.length,
+    clientWait: visibleItems.filter(isWaitingOnClient).length,
+    usWait: visibleItems.filter(isWaitingOnUs).length,
+    projectAttention: countAttention(data.projects),
+    clientAttention: data.clients.filter((client) => client.openIssues > 0).length,
+    financeAttention: countAttention(openFinance),
+    hiringAttention: countAttention(openHiring),
+    salesAttention: countAttention(openSales),
   };
-}
-
-function getHealthTone(health) {
-  const value = normalize(health);
-  if (value.includes("risk")) return "bad";
-  if (value.includes("watch")) return "warn";
-  return "good";
 }
 
 function getStatusTone(item) {
@@ -118,19 +112,79 @@ function getStatusTone(item) {
   return "good";
 }
 
+function getWaitingLabel(item) {
+  if (isWaitingOnClient(item)) return "Waiting on client";
+  if (isWaitingOnUs(item)) return "Waiting on us";
+  return isDone(item) ? "Complete" : "No pending action";
+}
+
+function getProjectDueLabel(value) {
+  if (!value) return "No due date";
+  const due = new Date(`${value}T00:00:00`);
+  const today = new Date(`${data.today}T00:00:00`);
+  const daysUntilDue = Math.round((due.getTime() - today.getTime()) / 86400000);
+  if (daysUntilDue < 0) return `Overdue · ${formatDate(value)}`;
+  if (daysUntilDue === 0) return `Due today · ${formatDate(value)}`;
+  return `Due ${formatDate(value)}`;
+}
+
+function getWorkQueue() {
+  const clientsById = new Map(data.clients.map((client) => [client.id, client.name]));
+  const projects = data.projects.map((item) => ({
+    module: "Projects",
+    title: item.name,
+    context: clientsById.get(item.clientId) || "Client not assigned",
+    owner: item.owner || "Unassigned",
+    status: item.status,
+    due: getProjectDueLabel(item.due),
+    item,
+  }));
+  const finance = data.finance.map((item) => ({
+    module: "Finance",
+    title: item.title,
+    context: clientsById.get(item.clientId) || "Client not assigned",
+    owner: item.owner || "Unassigned",
+    status: item.status,
+    due: getProjectDueLabel(item.due),
+    item,
+  }));
+  const hiring = data.hiring.map((item) => ({
+    module: "Hiring",
+    title: item.role,
+    context: item.nextStep || "No next step",
+    owner: item.owner || "Unassigned",
+    status: item.stage,
+    due: item.nextStep || "No next step",
+    dueLabel: "Next step",
+    item,
+  }));
+  const sales = data.sales.map((item) => ({
+    module: "Sales",
+    title: item.lead,
+    context: `Lead · last touch ${formatDate(item.lastTouch)}`,
+    owner: item.owner || "Unassigned",
+    status: item.stage,
+    due: item.value || "No value set",
+    dueLabel: "Deal value",
+    item,
+  }));
+  return [...projects, ...finance, ...hiring, ...sales].filter(({ item }) => !isDone(item));
+}
+
 function renderShell() {
   const counts = getCounts();
   const navItems = [
-    { id: "home", label: "Home", sub: "Overview across all work", count: 5 },
-    { id: "client", label: "Before client call", sub: "Latest message and blockers", count: 1 },
-    { id: "design", label: "Design system", sub: "Tokens and components", count: 1 },
+    { id: "home", label: "Home", sub: "Overview across all work", count: counts.clientWait + counts.usWait },
+    { id: "client", label: "Before the client call", sub: "Latest message and blockers", count: getCurrentClient().openIssues },
+    { id: "design", label: "Design system", sub: "Tokens and components" },
   ];
 
   app.innerHTML = `
     <div class="app-shell ${state.drawerOpen ? "is-drawer-open" : ""}">
-      <div class="drawer-backdrop" id="drawerBackdrop"></div>
+      <button class="drawer-backdrop" id="drawerBackdrop" aria-label="Close navigation" aria-hidden="${!state.drawerOpen}" tabindex="-1"></button>
 
       <aside class="sidebar" aria-label="Sidebar">
+        <button class="drawer-close" id="closeDrawerBtn" type="button" aria-label="Close menu">Close menu</button>
         <div class="brand">
           <p class="brand-kicker">Wyrd workspace</p>
           <div class="brand-title">Operations</div>
@@ -143,10 +197,10 @@ function renderShell() {
             ${navItems
               .map(
                 (item) => `
-                  <button class="nav-btn ${state.page === item.id ? "is-active" : ""}" data-page="${item.id}">
+                  <button class="nav-btn ${state.page === item.id ? "is-active" : ""}" data-page="${item.id}" aria-current="${state.page === item.id ? "page" : "false"}">
                     <span class="nav-btn-top">
                       <span class="nav-btn-title">${item.label}</span>
-                      <span class="nav-btn-badge">${item.count}</span>
+                      ${item.count === undefined ? "" : `<span class="nav-btn-badge">${item.count}</span>`}
                     </span>
                     <span class="nav-btn-sub">${item.sub}</span>
                   </button>
@@ -160,8 +214,8 @@ function renderShell() {
           <div>
             <p class="section-label">Access</p>
             <div class="toggle-group">
-              <button class="toggle-btn ${state.access === "full" ? "is-active" : ""}" data-access="full">Full</button>
-              <button class="toggle-btn ${state.access === "limited" ? "is-active" : ""}" data-access="limited">Limited</button>
+              <button class="toggle-btn ${state.access === "full" ? "is-active" : ""}" data-access="full" aria-pressed="${state.access === "full"}">Full</button>
+              <button class="toggle-btn ${state.access === "limited" ? "is-active" : ""}" data-access="limited" aria-pressed="${state.access === "limited"}">Limited</button>
             </div>
           </div>
 
@@ -175,13 +229,15 @@ function renderShell() {
                 </span>
                 <span class="nav-btn-sub">Waiting on client or waiting on us</span>
               </div>
-              <div class="nav-btn" style="cursor: default">
-                <span class="nav-btn-top">
-                  <span class="nav-btn-title">Open finance</span>
-                  <span class="nav-btn-badge">${counts.finance}</span>
-                </span>
-                <span class="nav-btn-sub">Invoices not fully settled</span>
-              </div>
+              ${limitedViewEnabled() ? "" : `
+                <div class="nav-btn" style="cursor: default">
+                  <span class="nav-btn-top">
+                    <span class="nav-btn-title">Open finance</span>
+                    <span class="nav-btn-badge">${counts.finance}</span>
+                  </span>
+                  <span class="nav-btn-sub">Invoices not fully settled</span>
+                </div>
+              `}
             </div>
           </div>
         </div>
@@ -189,11 +245,10 @@ function renderShell() {
 
       <div class="main">
         <header class="topbar">
-          <button class="menu-btn" id="menuBtn" aria-label="Open menu">☰</button>
+          <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="${state.drawerOpen}">☰</button>
           <div class="topbar-title">${pageMeta[state.page].title}</div>
           <div class="topbar-right">
-            <button class="theme-btn" id="themeBtn" type="button">${state.theme === "dark" ? "Light" : "Dark"}</button>
-            <button class="access-btn" id="closeDrawerBtn" type="button">Close</button>
+            <button class="theme-btn" id="themeBtn" type="button" aria-label="Switch to ${state.theme === "dark" ? "light" : "dark"} theme">${state.theme === "dark" ? "Light" : "Dark"}</button>
           </div>
         </header>
 
@@ -214,20 +269,17 @@ function bindShellEvents() {
 
   menuBtn.addEventListener("click", () => {
     state.drawerOpen = true;
-    document.body.style.overflow = "hidden";
-    renderShell();
+    updateDrawer();
   });
 
   backdrop.addEventListener("click", () => {
     state.drawerOpen = false;
-    document.body.style.overflow = "";
-    renderShell();
+    updateDrawer();
   });
 
   closeDrawerBtn.addEventListener("click", () => {
     state.drawerOpen = false;
-    document.body.style.overflow = "";
-    renderShell();
+    updateDrawer();
   });
 
   themeBtn.addEventListener("click", () => {
@@ -242,7 +294,6 @@ function bindShellEvents() {
     btn.addEventListener("click", () => {
       state.page = btn.dataset.page;
       state.drawerOpen = false;
-      document.body.style.overflow = "";
       renderShell();
       renderPage();
     });
@@ -251,10 +302,26 @@ function bindShellEvents() {
   document.querySelectorAll("[data-access]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.access = btn.dataset.access;
+      state.drawerOpen = false;
       renderShell();
       renderPage();
     });
   });
+}
+
+function updateDrawer() {
+  const shell = document.querySelector(".app-shell");
+  const menuBtn = document.getElementById("menuBtn");
+  state.drawerOpen = Boolean(state.drawerOpen);
+  shell.classList.toggle("is-drawer-open", state.drawerOpen);
+  menuBtn.setAttribute("aria-expanded", String(state.drawerOpen));
+  document.getElementById("drawerBackdrop").setAttribute("aria-hidden", String(!state.drawerOpen));
+  document.body.style.overflow = state.drawerOpen ? "hidden" : "";
+  if (state.drawerOpen) {
+    document.getElementById("closeDrawerBtn").focus();
+  } else {
+    menuBtn.focus();
+  }
 }
 
 function renderHome() {
@@ -263,22 +330,26 @@ function renderHome() {
     .map((client) => ({
       ...client,
       totalAttention:
-        countAttention(data.projects.filter((p) => p.clientId === client.id)) +
-        countAttention(data.finance.filter((f) => f.clientId === client.id)),
+        countAttention([
+          ...data.projects.filter((project) => project.clientId === client.id),
+          ...(limitedViewEnabled() ? [] : data.finance.filter((invoice) => invoice.clientId === client.id)),
+        ]),
     }))
     .sort((a, b) => b.totalAttention - a.totalAttention);
 
   const rows = [
-    ["Projects", counts.projects, "What is late or blocked", counts.usWait + counts.clientWait],
-    ["Clients", counts.clients, "Clients with active work", data.clients.filter((c) => c.openIssues > 0).length],
-    ["Finance", counts.finance, "Open invoices", counts.finance],
-    ["Hiring", counts.hiring, "Open roles", counts.hiring],
-    ["Sales", counts.sales, "Active leads", counts.sales],
+    ["Projects", counts.projects, "Active projects", counts.projectAttention],
+    ["Clients", counts.clients, "Clients with active projects", counts.clientAttention],
+    ["Finance", counts.finance, "Open invoices", counts.financeAttention],
+    ["Hiring", counts.hiring, "Open roles", counts.hiringAttention],
+    ["Sales", counts.sales, "Active leads", counts.salesAttention],
   ];
 
   const visibleRows = limitedViewEnabled()
     ? rows.filter(([name]) => name === "Projects" || name === "Clients")
     : rows;
+  const workQueue = limitedViewEnabled() ? [] : getWorkQueue();
+  const totalWaiting = counts.clientWait + counts.usWait;
 
   return `
     <section class="hero">
@@ -287,25 +358,27 @@ function renderHome() {
         <h1>What needs attention today</h1>
         <p>${pageMeta.home.copy}</p>
       </div>
-      <div class="pill ${counts.clientWait + counts.usWait > 0 ? "warn" : "good"}">${counts.clientWait + counts.usWait} items waiting</div>
+      <div class="pill ${totalWaiting > 0 ? "warn" : "good"}">${totalWaiting} items waiting</div>
     </section>
 
-    <section class="card-grid">
+    <section class="card-grid summary-grid">
       <article class="card stat-card">
         <p class="stat-label">Waiting on client</p>
         <div class="stat-value">${counts.clientWait}</div>
-        <p class="stat-note">Feedback, approvals, assets, or payment confirmations.</p>
+        <p class="stat-note">Open items that need a client response.</p>
       </article>
       <article class="card stat-card">
         <p class="stat-label">Waiting on us</p>
         <div class="stat-value">${counts.usWait}</div>
-        <p class="stat-note">Active work the team still needs to move.</p>
+        <p class="stat-note">Open items the team needs to move.</p>
       </article>
-      <article class="card stat-card">
-        <p class="stat-label">Open finance</p>
-        <div class="stat-value">${counts.finance}</div>
-        <p class="stat-note">Invoices or payments not settled yet.</p>
-      </article>
+      ${limitedViewEnabled() ? "" : `
+        <article class="card stat-card">
+          <p class="stat-label">Open finance</p>
+          <div class="stat-value">${counts.finance}</div>
+          <p class="stat-note">Invoices not yet paid.</p>
+        </article>
+      `}
       <article class="card stat-card">
         <p class="stat-label">Active clients</p>
         <div class="stat-value">${counts.clients}</div>
@@ -339,11 +412,7 @@ function renderHome() {
                   <strong>${attention}</strong>
                   <small>Attention</small>
                 </div>
-                <div class="col-hide">
-                  <strong>${attention > 0 ? "Needs action" : "Stable"}</strong>
-                  <small>Status</small>
-                </div>
-                <span class="pill ${attention > 0 ? "warn" : "good"}">${attention > 0 ? "Watch" : "Good"}</span>
+                <span class="pill ${attention > 0 ? "warn" : "good"}">${attention > 0 ? "Needs action" : "On track"}</span>
               </div>
             `,
           )
@@ -365,7 +434,7 @@ function renderHome() {
               <div class="row">
                 <div>
                   <strong>${client.name}</strong>
-                  <small>${client.contact}</small>
+                  <small>Client contact: ${client.contact}</small>
                 </div>
                 <div>
                   <strong>${client.openIssues}</strong>
@@ -379,13 +448,39 @@ function renderHome() {
                   <strong>${formatDate(client.nextCall)}</strong>
                   <small>Next call</small>
                 </div>
-                <span class="pill ${getHealthTone(client.health)}">${client.waitingOn}</span>
+                <span class="pill ${client.totalAttention > 0 ? "warn" : "good"}">${client.totalAttention} waiting</span>
               </div>
             `,
           )
           .join("")}
       </div>
     </section>
+
+    ${limitedViewEnabled() ? "" : `
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Work in motion</h2>
+            <p class="section-copy">Open work across Projects, Finance, Hiring, and Sales, with owners and client or lead context.</p>
+          </div>
+          <span class="pill">${workQueue.length} open items</span>
+        </div>
+        <div class="list">
+          ${workQueue.map(({ module, title, context, owner, status, due, dueLabel, item }) => `
+            <div class="work-row">
+              <div class="work-primary">
+                <strong>${title}</strong>
+                <small>${module} · ${context}</small>
+              </div>
+              <div class="work-cell" data-label="Owner"><strong>${owner}</strong></div>
+              <div class="work-cell" data-label="Status"><strong>${status}</strong></div>
+              <div class="work-cell" data-label="${dueLabel || "Due date"}"><strong>${due}</strong></div>
+              <span class="pill ${getStatusTone(item)}">${getWaitingLabel(item)}</span>
+            </div>
+          `).join("")}
+        </div>
+      </section>
+    `}
   `;
 }
 
@@ -393,8 +488,8 @@ function renderClientCall() {
   const client = getCurrentClient();
   const projects = data.projects.filter((p) => p.clientId === client.id);
   const finance = data.finance.filter((f) => f.clientId === client.id);
-  const latestProject = projects[0] || null;
-  const latestInvoice = finance[0] || null;
+  const latestProject = [...projects].sort((a, b) => a.due.localeCompare(b.due))[0] || null;
+  const latestInvoice = limitedViewEnabled() ? null : finance.find((invoice) => !isDone(invoice)) || null;
 
   return `
     <section class="hero">
@@ -403,19 +498,22 @@ function renderClientCall() {
         <h1>${client.name}</h1>
         <p>${pageMeta.client.copy}</p>
       </div>
-      <div class="pill ${client.waitingOn === "client" ? "warn" : "good"}">Waiting on ${client.waitingOn}</div>
+      <div class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${client.waitingOn === "client" ? "Waiting on client" : "Waiting on us"}</div>
     </section>
 
-    <section class="card-grid">
-      <article class="card stat-card">
-        <p class="stat-label">Last message</p>
-        <div style="font-size: 15px; font-weight: 600; line-height: 1.5">${client.lastMessage}</div>
-        <p class="stat-note">Sent ${formatLongDate(client.lastMessageAt)}</p>
-      </article>
+    <article class="card message-card">
+      <div>
+        <p class="stat-label">Latest client message</p>
+        <p class="client-message">${client.lastMessage}</p>
+        <p class="stat-note">Received ${formatDateTime(client.lastMessageAt)} · ${client.contact}</p>
+      </div>
+      <span class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${client.waitingOn === "client" ? "Waiting on client" : "Waiting on us"}</span>
+    </article>
 
+    <section class="card-grid summary-grid client-summary">
       <article class="card stat-card">
         <p class="stat-label">Next call</p>
-        <div class="stat-value" style="font-size: 24px">${formatLongDate(client.nextCall)}</div>
+        <div class="stat-value">${formatDateTime(client.nextCall)}</div>
         <p class="stat-note">${client.contact}</p>
       </article>
 
@@ -435,32 +533,8 @@ function renderClientCall() {
     <section class="section">
       <div class="section-head">
         <div>
-          <h2 class="section-title">Latest context</h2>
-          <p class="section-copy">The last client message is visible up top, without scrolling.</p>
-        </div>
-      </div>
-      <div class="row">
-        <div>
-          <strong>${client.lastMessage}</strong>
-          <small>Latest message</small>
-        </div>
-        <div>
-          <strong>${formatLongDate(client.lastMessageAt)}</strong>
-          <small>Received</small>
-        </div>
-        <div>
-          <strong>${client.waitingOn}</strong>
-          <small>Waiting on</small>
-        </div>
-        <span class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${client.health}</span>
-      </div>
-    </section>
-
-    <section class="section">
-      <div class="section-head">
-        <div>
           <h2 class="section-title">Project snapshot</h2>
-          <p class="section-copy">The latest live project is visible at the top without scrolling.</p>
+          <p class="section-copy">Project owners, statuses, and due dates for this client.</p>
         </div>
         <span class="pill ${client.waitingOn === "client" ? "warn" : "good"}">${projects.length} projects</span>
       </div>
@@ -482,10 +556,10 @@ function renderClientCall() {
                   <small>Priority</small>
                 </div>
                 <div class="col-hide">
-                  <strong>${formatLongDate(project.due)}</strong>
+                  <strong>${getProjectDueLabel(project.due)}</strong>
                   <small>Due</small>
                 </div>
-                <span class="pill ${getStatusTone(project)}">${index === 0 ? "Top priority" : "Work item"}</span>
+                <span class="pill ${getStatusTone(project)}">${getWaitingLabel(project)}</span>
               </div>
             `,
           )
@@ -520,10 +594,14 @@ function renderClientCall() {
                     <small>Status</small>
                   </div>
                   <div class="col-hide">
-                    <strong>${formatLongDate(invoice.due)}</strong>
+                    <strong>${getProjectDueLabel(invoice.due)}</strong>
                     <small>Due</small>
                   </div>
-                  <span class="pill ${invoice.status === "Paid" ? "good" : "warn"}">${invoice.status}</span>
+                  <div>
+                    <strong>${invoice.owner || "Unassigned"}</strong>
+                    <small>Owner</small>
+                  </div>
+                  <span class="pill ${getStatusTone(invoice)}">${getWaitingLabel(invoice)}</span>
                 </div>
               `,
             )
@@ -542,7 +620,7 @@ function renderClientCall() {
       <div class="empty-state">
         <strong>${latestProject ? latestProject.name : "No active project"}</strong>
         <div style="margin-top: 8px">
-          ${latestInvoice ? `Check ${latestInvoice.title} and confirm payment status.` : "Confirm the latest blockers and prep the call notes."}
+          ${latestInvoice ? `Check ${latestInvoice.title} (${latestInvoice.status.toLowerCase()}) with ${latestInvoice.owner || "the account owner"}.` : "Confirm the latest blockers and prep the call notes."}
         </div>
       </div>
     </section>
@@ -560,42 +638,61 @@ function renderDesignSystem() {
       <div class="pill">Reusable UI</div>
     </section>
 
-    <section class="card-grid">
-      <article class="card stat-card"><p class="stat-label">Background</p><div class="stat-value" style="font-size: 20px">#f4efe7</div><p class="stat-note">Page surface color</p></article>
-      <article class="card stat-card"><p class="stat-label">Text</p><div class="stat-value" style="font-size: 20px">#1f1a15</div><p class="stat-note">Primary text color</p></article>
-      <article class="card stat-card"><p class="stat-label">Accent</p><div class="stat-value" style="font-size: 20px">#7d4f28</div><p class="stat-note">Primary action color</p></article>
-      <article class="card stat-card"><p class="stat-label">Success</p><div class="stat-value" style="font-size: 20px">#567a50</div><p class="stat-note">Positive status color</p></article>
+    <section class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Color tokens</h2>
+          <p class="section-copy">Values used by the light theme; dark theme supplies equivalent semantic tokens.</p>
+        </div>
+      </div>
+      <div class="token-grid">
+        <div class="token-card"><span class="token-swatch token-bg"></span><strong>Background</strong><small>#f3eee6</small></div>
+        <div class="token-card"><span class="token-swatch token-surface"></span><strong>Surface</strong><small>#ffffff</small></div>
+        <div class="token-card"><span class="token-swatch token-text"></span><strong>Text</strong><small>#1f1a15</small></div>
+        <div class="token-card"><span class="token-swatch token-accent"></span><strong>Accent</strong><small>#7b4d27</small></div>
+        <div class="token-card"><span class="token-swatch token-good"></span><strong>Success</strong><small>#567a50</small></div>
+        <div class="token-card"><span class="token-swatch token-warn"></span><strong>Warning</strong><small>#ad741b</small></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Typography and spacing</h2>
+          <p class="section-copy">Inter is used for interface text; IBM Plex Mono is reserved for compact data.</p>
+        </div>
+      </div>
+      <div class="type-specimens">
+        <div><span class="section-label">Display · 48 px / 800</span><h2 class="specimen-display">What needs attention</h2></div>
+        <div><span class="section-label">Body · 14 px / 400</span><p class="specimen-body">Clear context, readable labels, and calm hierarchy for everyday workspace decisions.</p></div>
+        <div><span class="section-label">Data · IBM Plex Mono</span><p class="specimen-mono">₹1,20,000 · 18 Dec 2026</p></div>
+      </div>
+      <div class="spacing-scale" aria-label="Spacing scale">
+        <div><span class="spacing-bar spacing-4"></span><small>4 px</small></div>
+        <div><span class="spacing-bar spacing-8"></span><small>8 px</small></div>
+        <div><span class="spacing-bar spacing-16"></span><small>16 px</small></div>
+        <div><span class="spacing-bar spacing-24"></span><small>24 px</small></div>
+      </div>
     </section>
 
     <section class="section">
       <div class="section-head">
         <div>
           <h2 class="section-title">Components</h2>
-          <p class="section-copy">Buttons, pills, rows, cards, and section patterns used in the app.</p>
+          <p class="section-copy">Buttons, pills, cards, and rows used across the workspace.</p>
         </div>
       </div>
-      <div class="list">
-        <div class="row">
-          <div>
-            <strong>Primary button</strong>
-            <small>Used for nav and key actions</small>
-          </div>
-          <span class="pill good">Button</span>
-        </div>
-        <div class="row">
-          <div>
-            <strong>Status pill</strong>
-            <small>Used for wait / risk / progress states</small>
-          </div>
-          <span class="pill warn">Pill</span>
-        </div>
-        <div class="row">
-          <div>
-            <strong>Info card</strong>
-            <small>Used for summaries and metrics</small>
-          </div>
-          <span class="pill">Card</span>
-        </div>
+      <div class="component-samples">
+        <button class="theme-btn" type="button">Action button</button>
+        <span class="pill good">On track</span>
+        <span class="pill warn">Waiting on client</span>
+        <span class="pill bad">At risk</span>
+        <article class="card sample-card"><strong>Summary card</strong><small>Reusable surface with a subtle border.</small></article>
+      </div>
+      <div class="row design-row">
+        <div><strong>Data row</strong><small>Label and supporting context</small></div>
+        <div><strong>Owner</strong><small>Tanmay</small></div>
+        <span class="pill">Component</span>
       </div>
     </section>
   `;
@@ -618,6 +715,13 @@ function init() {
   applyTheme();
   renderShell();
   renderPage();
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.drawerOpen) {
+      state.drawerOpen = false;
+      updateDrawer();
+      document.getElementById("menuBtn").focus();
+    }
+  });
 }
 
 init();

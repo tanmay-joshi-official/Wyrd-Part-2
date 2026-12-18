@@ -446,17 +446,206 @@ input:focus-visible {
   display: none;
 }
 
+.drawer-close {
+  display: none;
+}
+
+.summary-grid {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.summary-grid .stat-card {
+  grid-column: auto;
+}
+
+.message-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.message-card .stat-label,
+.client-message {
+  margin: 0;
+}
+
+.client-message {
+  max-width: 75ch;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.message-card .stat-note {
+  margin-bottom: 0;
+}
+
+.client-summary .stat-value {
+  font-size: 22px;
+  line-height: 1.35;
+}
+
+.work-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.7fr) repeat(3, minmax(110px, 1fr)) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-strong);
+}
+
+.work-row strong,
+.work-row small {
+  display: block;
+}
+
+.work-row strong {
+  font-size: 14px;
+}
+
+.work-row small,
+.work-cell::before {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.work-cell::before {
+  content: attr(data-label);
+  display: block;
+}
+
+.token-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.token-card,
+.sample-card {
+  display: grid;
+  gap: 8px;
+}
+
+.token-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-strong);
+}
+
+.token-card small,
+.sample-card small {
+  color: var(--muted);
+}
+
+.token-swatch {
+  height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.token-bg { background: #f3eee6; }
+.token-surface { background: #ffffff; }
+.token-text { background: #1f1a15; }
+.token-accent { background: #7b4d27; }
+.token-good { background: #567a50; }
+.token-warn { background: #ad741b; }
+
+.type-specimens {
+  display: grid;
+  gap: 18px;
+}
+
+.type-specimens > div {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.specimen-display {
+  margin: 6px 0 0;
+  font-size: clamp(28px, 4vw, 48px);
+  letter-spacing: -0.05em;
+}
+
+.specimen-body,
+.specimen-mono {
+  margin: 6px 0 0;
+}
+
+.specimen-body { line-height: 1.55; }
+.specimen-mono { font-family: var(--mono); }
+
+.spacing-scale,
+.spacing-scale > div,
+.component-samples {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.spacing-scale {
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+
+.spacing-scale > div {
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.spacing-scale small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.spacing-bar {
+  display: block;
+  width: 10px;
+  background: var(--accent);
+  border-radius: 4px 4px 0 0;
+}
+
+.spacing-4 { height: 4px; }
+.spacing-8 { height: 8px; }
+.spacing-16 { height: 16px; }
+.spacing-24 { height: 24px; }
+
+.component-samples {
+  flex-wrap: wrap;
+}
+
+.sample-card {
+  min-width: 180px;
+}
+
+.design-row {
+  margin-top: 14px;
+}
+
 @media (max-width: 1100px) {
   .stat-card {
     grid-column: span 4;
   }
 
   .row {
-    grid-template-columns: 1.5fr 1fr 1fr auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .row .col-hide {
-    display: none;
+  .row > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .work-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .work-primary {
+    grid-column: 1 / -1;
   }
 }
 
@@ -499,6 +688,16 @@ input:focus-visible {
     display: inline-flex;
   }
 
+  .drawer-close {
+    display: block;
+    margin: 0 0 16px auto;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    font-weight: 700;
+  }
+
   .stat-card {
     grid-column: span 6;
   }
@@ -513,6 +712,24 @@ input:focus-visible {
     flex-direction: column;
   }
 
+  .main {
+    padding: 14px;
+  }
+
+  .topbar-title {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+  }
+
+  .message-card {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .client-message {
+    font-size: 15px;
+  }
+
   .card-grid {
     gap: 12px;
   }
@@ -524,6 +741,28 @@ input:focus-visible {
   .row {
     grid-template-columns: 1fr;
     gap: 8px;
+  }
+
+  .row > div:first-child {
+    grid-column: auto;
+  }
+
+  .work-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .work-primary {
+    grid-column: 1 / -1;
+  }
+
+  .work-row > .pill {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .spacing-scale {
+    gap: 10px;
   }
 
   .topbar-right {

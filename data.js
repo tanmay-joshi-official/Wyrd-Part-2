@@ -101,7 +101,7 @@ export const data = {
       amount: "₹85,000",
       status: "Paid",
       due: "2026-12-16",
-      waitingOn: "us",
+      waitingOn: "none",
       owner: "Mira",
     },
   ],
